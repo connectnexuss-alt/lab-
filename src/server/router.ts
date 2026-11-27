@@ -12,6 +12,8 @@ import { GET as eventsGET } from "@/server/routes/events";
 import { GET as settingsGET, PATCH as settingsPATCH } from "@/server/routes/settings";
 import { GET as diagnosticsGET } from "@/server/routes/diagnostics";
 import { GET as installGET, POST as installPOST, GET_EVENTS as installEventsGET } from "@/server/routes/install";
+import { pluginsGET, connectPOST, disconnectPOST, toolsGET, invokePOST, approvalsGET, decidePOST, webhookGET, webhookPOST } from "@/server/routes/plugins";
+
 
 type Handler = (req: Request, ctx: { params: Promise<Record<string, string>> }) => Promise<Response>;
 
@@ -52,6 +54,15 @@ const ROUTES: Route[] = [
   route("GET", "/api/install", installGET),
   route("POST", "/api/install", installPOST),
   route("GET", "/api/install/events", installEventsGET),
+  route("GET", "/api/plugins", pluginsGET),
+  route("POST", "/api/plugins/:id/connect", connectPOST),
+  route("POST", "/api/plugins/:id/disconnect", disconnectPOST),
+  route("GET", "/api/plugins/tools", toolsGET),
+  route("POST", "/api/plugins/tools/:toolId/invoke", invokePOST),
+  route("GET", "/api/plugins/approvals", approvalsGET),
+  route("POST", "/api/plugins/approvals/:id", decidePOST),
+  route("GET", "/api/plugins/whatsapp/webhook", webhookGET),
+  route("POST", "/api/plugins/whatsapp/webhook", webhookPOST),
 ];
 
 console.log("[router] registered routes:", ROUTES.map(r => `${r.method} /${r.segments.join("/")}`));

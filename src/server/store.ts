@@ -32,6 +32,43 @@ export interface LabExecutionRow {
   error: string | null;
 }
 
+export interface PluginConnectionRow {
+  plugin_id: string;
+  status: string;
+  account_ref: string | null;
+  connected_at: number | null;
+  updated_at: number;
+}
+
+export interface PluginTokenRow {
+  plugin_id: string;
+  iv: string;
+  tag: string;
+  ciphertext: string;
+  updated_at: number;
+}
+
+export interface PluginApprovalRow {
+  id: string;
+  plugin_id: string;
+  tool_id: string;
+  input_json: string;
+  status: string;
+  created_at: number;
+  decided_at: number | null;
+  result_json: string | null;
+  error: string | null;
+}
+
+export interface PluginWebhookEventRow {
+  id: string;
+  plugin_id: string;
+  kind: string;
+  external_id: string | null;
+  payload_json: string;
+  received_at: number;
+}
+
 function dbPath(): string {
   const dir = process.env.LAB_DATA_DIR || path.join(process.cwd(), ".lab");
   fs.mkdirSync(dir, { recursive: true });
@@ -77,7 +114,48 @@ class Store {
       );
       CREATE INDEX IF NOT EXISTS idx_lab_exec_session ON lab_executions(session_id);
       CREATE INDEX IF NOT EXISTS idx_lab_exec_started ON lab_executions(started_at DESC);
+
+      CREATE TABLE IF NOT EXISTS lab_plugin_connections (
+        plugin_id TEXT PRIMARY KEY,
+        status TEXT NOT NULL,
+        account_ref TEXT,
+        connected_at INTEGER,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS lab_plugin_tokens (
+        plugin_id TEXT PRIMARY KEY,
+        iv TEXT NOT NULL,
+        tag TEXT NOT NULL,
+        ciphertext TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS lab_plugin_approvals (
+        id TEXT PRIMARY KEY,
+        plugin_id TEXT NOT NULL,
+        tool_id TEXT NOT NULL,
+        input_json TEXT NOT NULL,
+        status TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        decided_at INTEGER,
+        result_json TEXT,
+        error TEXT
+      );
+      CREATE TABLE IF NOT EXISTS lab_plugin_webhook_events (
+        id TEXT PRIMARY KEY,
+        plugin_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        external_id TEXT,
+        payload_json TEXT NOT NULL,
+        received_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_plugin_approvals_status ON lab_plugin_approvals(status, created_at DESC);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_plugin_webhook_ext
+        ON lab_plugin_webhook_events(plugin_id, kind, external_id);
     `);
+  }
+
+  close(): void {
+    this.db.close();
   }
 
   // --- sessions -----------------------------------------------------------
@@ -172,6 +250,128 @@ class Store {
     }
   }
 
+  // --- plugins --------------------------------------------------------------
+  upsertPluginConnection(row: PluginConnectionRow) {
+    this.db
+      .prepare(
+        `INSERT INTO lab_plugin_connections (plugin_id,status,account_ref,connected_at,updated_at)
+         VALUES (?,?,?,?,?)
+         ON CONFLICT(plugin_id) DO UPDATE SET
+           status=excluded.status,
+           account_ref=excluded.account_ref,
+           connected_at=excluded.connected_at,
+           updated_at=excluded.updated_at`
+      )
+      .run(row.plugin_id, row.status, row.account_ref, row.connected_at, row.updated_at);
+  }
+
+  getPluginConnection(pluginId: string): PluginConnectionRow | undefined {
+    return this.db.prepare(`SELECT * FROM lab_plugin_connections WHERE plugin_id=?`).get(pluginId) as
+      | PluginConnectionRow
+      | undefined;
+  }
+
+  upsertPluginToken(row: PluginTokenRow) {
+    this.db
+      .prepare(
+        `INSERT INTO lab_plugin_tokens (plugin_id,iv,tag,ciphertext,updated_at)
+         VALUES (?,?,?,?,?)
+         ON CONFLICT(plugin_id) DO UPDATE SET
+           iv=excluded.iv, tag=excluded.tag, ciphertext=excluded.ciphertext, updated_at=excluded.updated_at`
+      )
+      .run(row.plugin_id, row.iv, row.tag, row.ciphertext, row.updated_at);
+  }
+
+  getPluginToken(pluginId: string): PluginTokenRow | undefined {
+    return this.db.prepare(`SELECT * FROM lab_plugin_tokens WHERE plugin_id=?`).get(pluginId) as
+      | PluginTokenRow
+      | undefined;
+  }
+
+  deletePluginToken(pluginId: string) {
+    this.db.prepare(`DELETE FROM lab_plugin_tokens WHERE plugin_id=?`).run(pluginId);
+  }
+
+  insertPluginApproval(row: PluginApprovalRow) {
+    this.db
+      .prepare(
+        `INSERT INTO lab_plugin_approvals
+         (id,plugin_id,tool_id,input_json,status,created_at,decided_at,result_json,error)
+         VALUES (?,?,?,?,?,?,?,?,?)`
+      )
+      .run(
+        row.id,
+        row.plugin_id,
+        row.tool_id,
+        row.input_json,
+        row.status,
+        row.created_at,
+        row.decided_at,
+        row.result_json,
+        row.error
+      );
+  }
+
+  getPluginApproval(id: string): PluginApprovalRow | undefined {
+    return this.db.prepare(`SELECT * FROM lab_plugin_approvals WHERE id=?`).get(id) as
+      | PluginApprovalRow
+      | undefined;
+  }
+
+  listPluginApprovals(status?: string): PluginApprovalRow[] {
+    if (status) {
+      return this.db
+        .prepare(`SELECT * FROM lab_plugin_approvals WHERE status=? ORDER BY created_at DESC`)
+        .all(status) as unknown as PluginApprovalRow[];
+    }
+    return this.db
+      .prepare(`SELECT * FROM lab_plugin_approvals ORDER BY created_at DESC`)
+      .all() as unknown as PluginApprovalRow[];
+  }
+
+  /** Move pending -> running. Returns false when the row is missing or already decided. */
+  claimPluginApproval(id: string, now: number): boolean {
+    const result = this.db
+      .prepare(`UPDATE lab_plugin_approvals SET status='running', decided_at=? WHERE id=? AND status='pending'`)
+      .run(now, id);
+    return Number(result.changes) > 0;
+  }
+
+  rejectPluginApproval(id: string, now: number): boolean {
+    const result = this.db
+      .prepare(`UPDATE lab_plugin_approvals SET status='rejected', decided_at=? WHERE id=? AND status='pending'`)
+      .run(now, id);
+    return Number(result.changes) > 0;
+  }
+
+  finishPluginApproval(id: string, status: string, resultJson: string | null, error: string | null, now: number) {
+    this.db
+      .prepare(
+        `UPDATE lab_plugin_approvals
+         SET status=?, result_json=?, error=?, decided_at=?
+         WHERE id=?`
+      )
+      .run(status, resultJson, error, now, id);
+  }
+
+  /** Returns false when the same plugin, kind, and external id was already stored. */
+  insertPluginWebhookEvent(row: PluginWebhookEventRow): boolean {
+    const result = this.db
+      .prepare(
+        `INSERT OR IGNORE INTO lab_plugin_webhook_events
+         (id,plugin_id,kind,external_id,payload_json,received_at)
+         VALUES (?,?,?,?,?,?)`
+      )
+      .run(row.id, row.plugin_id, row.kind, row.external_id, row.payload_json, row.received_at);
+    return Number(result.changes) > 0;
+  }
+
+  listPluginWebhookEvents(pluginId: string): PluginWebhookEventRow[] {
+    return this.db
+      .prepare(`SELECT * FROM lab_plugin_webhook_events WHERE plugin_id=? ORDER BY received_at ASC`)
+      .all(pluginId) as unknown as PluginWebhookEventRow[];
+  }
+
   stats() {
     const sessions = (this.db.prepare(`SELECT COUNT(*) c FROM lab_sessions`).get() as { c: number }).c;
     const executions = (this.db.prepare(`SELECT COUNT(*) c FROM lab_executions`).get() as { c: number }).c;
@@ -187,6 +387,18 @@ const g = globalThis as unknown as { __nexussLabStore?: Store };
 export function store(): Store {
   if (!g.__nexussLabStore) g.__nexussLabStore = new Store();
   return g.__nexussLabStore;
+}
+
+/** Test hook. Closes the open database so a later store() honors a new LAB_DATA_DIR. */
+export function resetStoreForTests(): void {
+  const current = g.__nexussLabStore;
+  g.__nexussLabStore = undefined;
+  if (!current) return;
+  try {
+    current.close();
+  } catch {
+    /* already closed */
+  }
 }
 
 export { Store };
