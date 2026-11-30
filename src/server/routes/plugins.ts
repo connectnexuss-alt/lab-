@@ -13,6 +13,8 @@ import {
   handleWebhookEvent,
   handleWebhookVerify,
 } from "@/server/plugins/providers/whatsapp";
+import { handleStripeWebhookEvent } from "@/server/plugins/providers/stripe";
+import { handleRazorpayWebhookEvent } from "@/server/plugins/providers/razorpay";
 import { WORDPRESS_PLUGIN_ID } from "@/server/plugins/providers/wordpress";
 import { normalizeWordPressCredentials } from "@/server/plugins/providers/wordpress/client";
 import {
@@ -159,4 +161,12 @@ export const webhookGET = handler("plugins.whatsapp.webhook.verify", async (req)
 
 export const webhookPOST = handler("plugins.whatsapp.webhook.event", async (req) => {
   return handleWebhookEvent(req);
+});
+
+export const stripeWebhookPOST = handler("plugins.stripe.webhook.event", async (req) => {
+  return handleStripeWebhookEvent(req);
+});
+
+export const razorpayWebhookPOST = handler("plugins.razorpay.webhook.event", async (req) => {
+  return handleRazorpayWebhookEvent(req);
 });

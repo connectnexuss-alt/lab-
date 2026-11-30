@@ -12,7 +12,19 @@ import { GET as eventsGET } from "@/server/routes/events";
 import { GET as settingsGET, PATCH as settingsPATCH } from "@/server/routes/settings";
 import { GET as diagnosticsGET } from "@/server/routes/diagnostics";
 import { GET as installGET, POST as installPOST, GET_EVENTS as installEventsGET } from "@/server/routes/install";
-import { pluginsGET, connectPOST, disconnectPOST, toolsGET, invokePOST, approvalsGET, decidePOST, webhookGET, webhookPOST } from "@/server/routes/plugins";
+import {
+  pluginsGET,
+  connectPOST,
+  disconnectPOST,
+  toolsGET,
+  invokePOST,
+  approvalsGET,
+  decidePOST,
+  webhookGET,
+  webhookPOST,
+  stripeWebhookPOST,
+  razorpayWebhookPOST,
+} from "@/server/routes/plugins";
 
 
 type Handler = (req: Request, ctx: { params: Promise<Record<string, string>> }) => Promise<Response>;
@@ -63,6 +75,8 @@ const ROUTES: Route[] = [
   route("POST", "/api/plugins/approvals/:id", decidePOST),
   route("GET", "/api/plugins/whatsapp/webhook", webhookGET),
   route("POST", "/api/plugins/whatsapp/webhook", webhookPOST),
+  route("POST", "/api/plugins/stripe/webhook", stripeWebhookPOST),
+  route("POST", "/api/plugins/razorpay/webhook", razorpayWebhookPOST),
 ];
 
 console.log("[router] registered routes:", ROUTES.map(r => `${r.method} /${r.segments.join("/")}`));

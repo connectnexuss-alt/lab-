@@ -205,7 +205,14 @@ export async function decideApproval(
     store().finishPluginApproval(id, "completed", JSON.stringify(result ?? null), null, Date.now());
     return { status: "completed", result };
   } catch (e) {
-    store().finishPluginApproval(id, "failed", null, (e as Error).message, Date.now());
+    const errorMessage =
+      row.plugin_id === "razorpay" &&
+      e instanceof LabError &&
+      typeof e.detail === "string" &&
+      e.detail.trim().length > 0
+        ? `${e.message}\n${e.detail}`
+        : (e as Error).message;
+    store().finishPluginApproval(id, "failed", null, errorMessage, Date.now());
     throw e;
   }
 }
