@@ -114,7 +114,7 @@ export async function handleWebhookVerify(req: Request): Promise<Response> {
 
 function signatureValid(rawBody: string, header: string | null): boolean {
   const secret = process.env.WHATSAPP_APP_SECRET;
-  if (!secret) return true; // Test phase: no secret configured yet.
+  if (!secret) return false;
   if (!header || !header.startsWith("sha256=")) return false;
   const expected = createHmac("sha256", secret).update(rawBody).digest("hex");
   const given = header.slice("sha256=".length);
