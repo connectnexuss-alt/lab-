@@ -13,6 +13,8 @@ import {
   handleWebhookEvent,
   handleWebhookVerify,
 } from "@/server/plugins/providers/whatsapp";
+import { WORDPRESS_PLUGIN_ID } from "@/server/plugins/providers/wordpress";
+import { normalizeWordPressCredentials } from "@/server/plugins/providers/wordpress/client";
 import {
   getPlugin,
   listPlugins,
@@ -61,25 +63,33 @@ export const connectPOST = handler("plugins.connect", async (req, ctx) => {
       recovery: "OAuth connect arrives with the Calendly and Google Calendar plugins.",
     });
   }
-  const body = await readJson<{ token?: string; accountRef?: string }>(req);
-  if (!body.token || typeof body.token !== "string") {
-    throw new LabError({
-      code: "INVALID_REQUEST",
-      status: 400,
-      message: "A token is required to connect this plugin.",
-      recovery: "Send { token } in the request body.",
-    });
+  const body = await readJson<Record<string, unknown>>(req);
+  let token: string;
+  let accountRef: string | null = null;
+  if (id === WORDPRESS_PLUGIN_ID) {
+    token = JSON.stringify(normalizeWordPressCredentials(body));
+  } else {
+    if (!body.token || typeof body.token !== "string") {
+      throw new LabError({
+        code: "INVALID_REQUEST",
+        status: 400,
+        message: "A token is required to connect this plugin.",
+        recovery: "Send { token } in the request body.",
+      });
+    }
+    token = body.token;
+    accountRef = typeof body.accountRef === "string" ? body.accountRef : null;
   }
   const now = Date.now();
-  saveToken(id, body.token);
+  saveToken(id, token);
   store().upsertPluginConnection({
     plugin_id: id,
     status: "connected",
-    account_ref: body.accountRef ?? null,
+    account_ref: accountRef,
     connected_at: now,
     updated_at: now,
   });
-  audit().info(`plugin.${id}`, "plugin connected", { accountRef: body.accountRef ?? null });
+  audit().info(`plugin.${id}`, "plugin connected", { accountRef });
   return json({ plugin: id, status: "connected" });
 });
 

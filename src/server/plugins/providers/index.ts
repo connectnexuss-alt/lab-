@@ -4,11 +4,13 @@
  */
 
 import { registerWhatsApp } from "./whatsapp";
+import { registerWordPress } from "./wordpress";
 
 let registered = false;
 
 export function registerAllProviders(): void {
   if (registered) return;
+  registerWordPress();
   registerWhatsApp();
   registered = true;
 }
