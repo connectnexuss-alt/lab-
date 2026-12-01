@@ -11,6 +11,12 @@ import { store } from "../store";
 const ALGORITHM = "aes-256-gcm";
 const IV_BYTES = 12;
 
+export interface EncryptedSecret {
+  iv: string;
+  tag: string;
+  ciphertext: string;
+}
+
 function encryptionKey(): Buffer {
   const raw = process.env.PLUGIN_ENCRYPTION_KEY;
   if (!raw) {
@@ -23,17 +29,35 @@ function encryptionKey(): Buffer {
   return key;
 }
 
-export function saveToken(pluginId: string, plaintext: string): void {
-  const key = encryptionKey();
+/** Encrypt a short-lived secret with the same key used for plugin tokens. */
+export function encryptSecret(plaintext: string): EncryptedSecret {
   const iv = randomBytes(IV_BYTES);
-  const cipher = createCipheriv(ALGORITHM, key, iv);
+  const cipher = createCipheriv(ALGORITHM, encryptionKey(), iv);
   const ciphertext = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
-  const tag = cipher.getAuthTag();
+  return {
+    iv: iv.toString("base64"),
+    tag: cipher.getAuthTag().toString("base64"),
+    ciphertext: ciphertext.toString("base64"),
+  };
+}
+
+export function decryptSecret(value: EncryptedSecret): string {
+  const decipher = createDecipheriv(ALGORITHM, encryptionKey(), Buffer.from(value.iv, "base64"));
+  decipher.setAuthTag(Buffer.from(value.tag, "base64"));
+  const plaintext = Buffer.concat([
+    decipher.update(Buffer.from(value.ciphertext, "base64")),
+    decipher.final(),
+  ]);
+  return plaintext.toString("utf8");
+}
+
+export function saveToken(pluginId: string, plaintext: string): void {
+  const encrypted = encryptSecret(plaintext);
   store().upsertPluginToken({
     plugin_id: pluginId,
-    iv: iv.toString("base64"),
-    tag: tag.toString("base64"),
-    ciphertext: ciphertext.toString("base64"),
+    iv: encrypted.iv,
+    tag: encrypted.tag,
+    ciphertext: encrypted.ciphertext,
     updated_at: Date.now(),
   });
 }
@@ -41,14 +65,7 @@ export function saveToken(pluginId: string, plaintext: string): void {
 export function loadToken(pluginId: string): string | undefined {
   const row = store().getPluginToken(pluginId);
   if (!row) return undefined;
-  const key = encryptionKey();
-  const decipher = createDecipheriv(ALGORITHM, key, Buffer.from(row.iv, "base64"));
-  decipher.setAuthTag(Buffer.from(row.tag, "base64"));
-  const plaintext = Buffer.concat([
-    decipher.update(Buffer.from(row.ciphertext, "base64")),
-    decipher.final(),
-  ]);
-  return plaintext.toString("utf8");
+  return decryptSecret({ iv: row.iv, tag: row.tag, ciphertext: row.ciphertext });
 }
 
 export function deleteToken(pluginId: string): void {

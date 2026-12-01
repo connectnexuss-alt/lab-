@@ -5,7 +5,14 @@ import { create } from "zustand";
  * migrated OpenCode surfaces (agent workspace, projects, monitor, diagnostics)
  * reachable from the sidebar.
  */
-export type MainView = "chat" | "agent-workspace" | "projects" | "settings" | "plugins";
+export type MainView =
+  | "chat"
+  | "agent-workspace"
+  | "projects"
+  | "monitor"
+  | "diagnostics"
+  | "settings"
+  | "plugins";
 
 /**
  * Settings sub-view categories.

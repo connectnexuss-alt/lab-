@@ -32,4 +32,4 @@ jobs:
         run: npm run typecheck
 
       - name: Run mocked integration tests
-        run: npx tsx --test tests/wordpress.test.ts tests/stripe.test.ts tests/razorpay.test.ts tests/whatsapp.test.ts
+        run: npx tsx --test tests/wordpress.test.ts tests/stripe.test.ts tests/razorpay.test.ts tests/whatsapp.test.ts tests/oauth.test.ts tests/google-drive.test.ts tests/google-sheets.test.ts tests/gmail.test.ts tests/outlook.test.ts tests/plugin-integrations.test.ts tests/plugin-integrations-ui.test.tsx
