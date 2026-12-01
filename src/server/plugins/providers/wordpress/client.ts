@@ -3,7 +3,9 @@
  */
 
 import { lookup } from "node:dns/promises";
+import { request as httpRequest } from "node:http";
 import { isIP } from "node:net";
+import { request as httpsRequest } from "node:https";
 import { LabError } from "@/server/errors";
 import { loadToken } from "@/server/plugins/token-store";
 import type {
@@ -280,7 +282,15 @@ function classifyAddress(address: string): "loopback" | "public" | "blocked" {
   return "blocked";
 }
 
-async function validateDnsDestination(url: URL): Promise<void> {
+type ResolveAllAddresses = (
+  hostname: string,
+  options: { all: true; verbatim: true }
+) => Promise<Array<{ address: string; family: number }>>;
+
+async function validateDnsDestination(
+  url: URL,
+  resolve: ResolveAllAddresses = lookup
+): Promise<string[]> {
   const hostname = hostWithoutBrackets(url.hostname.toLowerCase().replace(/\.$/, ""));
   const loopbackHost = isLoopbackHostname(hostname);
   let addresses: string[];
@@ -288,7 +298,7 @@ async function validateDnsDestination(url: URL): Promise<void> {
     addresses = [hostname];
   } else {
     try {
-      addresses = (await lookup(hostname, { all: true, verbatim: true })).map(
+      addresses = (await resolve(hostname, { all: true, verbatim: true })).map(
         (entry) => entry.address
       );
     } catch {
@@ -302,7 +312,7 @@ async function validateDnsDestination(url: URL): Promise<void> {
 
   const classes = addresses.map(classifyAddress);
   if (loopbackHost) {
-    if (classes.every((addressClass) => addressClass === "loopback")) return;
+    if (classes.every((addressClass) => addressClass === "loopback")) return addresses;
     invalidRequest(
       "The configured loopback host did not resolve only to loopback addresses.",
       "Use an approved localhost, 127.0.0.1, or ::1 development URL."
@@ -315,7 +325,103 @@ async function validateDnsDestination(url: URL): Promise<void> {
       "Use a publicly routable HTTPS WordPress site or an approved loopback development URL."
     );
   }
+  return addresses;
+}
 
+interface WordPressHttpResponse {
+  status: number;
+  ok: boolean;
+  headers: Headers;
+  text: () => Promise<string>;
+}
+
+interface WordPressRequestInit {
+  method: "GET" | "POST";
+  headers: Record<string, string>;
+  body?: string;
+  signal: AbortSignal;
+}
+
+function requestWithPinnedAddress(
+  url: URL,
+  init: WordPressRequestInit,
+  address: string
+): Promise<WordPressHttpResponse> {
+  return new Promise((resolve, reject) => {
+    const hostname = hostWithoutBrackets(url.hostname);
+    const family = isIP(address);
+    const lookupPinned = (
+      _requestedHostname: string,
+      options: number | { all?: boolean },
+      callback: (
+        error: NodeJS.ErrnoException | null,
+        address: string | Array<{ address: string; family: number }>,
+        family?: number
+      ) => void
+    ) => {
+      if (typeof options === "object" && options.all) {
+        callback(null, [{ address, family }]);
+      } else {
+        callback(null, address, family);
+      }
+    };
+
+    const onResponse = (response: import("node:http").IncomingMessage) => {
+      const chunks: Buffer[] = [];
+      response.on("data", (chunk: Buffer | string) => {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      });
+      response.on("error", reject);
+      response.on("end", () => {
+        const headers = new Headers();
+        for (const [name, value] of Object.entries(response.headers)) {
+          if (value === undefined) continue;
+          if (Array.isArray(value)) {
+            for (const item of value) headers.append(name, item);
+          } else {
+            headers.set(name, value);
+          }
+        }
+        const status = response.statusCode ?? 502;
+        const text = Buffer.concat(chunks).toString("utf8");
+        resolve({
+          status,
+          ok: status >= 200 && status < 300,
+          headers,
+          text: async () => text,
+        });
+      });
+    };
+
+    const requestOptions = {
+      method: init.method,
+      headers: init.headers,
+      signal: init.signal,
+      agent: false as const,
+      lookup: lookupPinned,
+    };
+    const request =
+      url.protocol === "https:"
+        ? httpsRequest(
+            url,
+            isIP(hostname) ? requestOptions : { ...requestOptions, servername: hostname },
+            onResponse
+          )
+        : httpRequest(url, requestOptions, onResponse);
+    request.on("error", reject);
+    if (init.body === undefined) request.end();
+    else request.end(init.body);
+  });
+}
+
+export async function requestWordPressWithDnsPin(
+  url: string,
+  init: WordPressRequestInit,
+  resolve: ResolveAllAddresses = lookup
+): Promise<WordPressHttpResponse> {
+  const parsedUrl = new URL(url);
+  const addresses = await validateDnsDestination(parsedUrl, resolve);
+  return requestWithPinnedAddress(parsedUrl, init, addresses[0]);
 }
 
 function parseCredentialObject(value: unknown): {
@@ -564,7 +670,6 @@ async function requestWordPress<T>(
   body?: Record<string, unknown>
 ): Promise<WordPressResponse<T>> {
   const parsed = parseCredentials();
-  await validateDnsDestination(parsed.url);
   const credentials: ResolvedCredentials = {
     ...parsed.credentials,
     apiRoot: `${parsed.credentials.siteUrl}/wp-json/wp/v2`,
@@ -576,9 +681,9 @@ async function requestWordPress<T>(
   ).toString("base64");
   const url = `${credentials.apiRoot}${path}${query ? `?${query.toString()}` : ""}`;
 
-  let response: Response;
+  let response: WordPressHttpResponse;
   try {
-    response = await fetch(url, {
+    response = await requestWordPressWithDnsPin(url, {
       method,
       headers: {
         Authorization: `Basic ${auth}`,
@@ -586,7 +691,6 @@ async function requestWordPress<T>(
         ...(body ? { "Content-Type": "application/json" } : {}),
       },
       ...(body ? { body: JSON.stringify(body) } : {}),
-      redirect: "manual",
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
   } catch (error) {
