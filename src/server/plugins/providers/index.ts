@@ -11,6 +11,7 @@ import { registerGoogleDrive } from "./google-drive";
 import { registerGoogleSheets } from "./google-sheets";
 import { registerGmail } from "./gmail";
 import { registerOutlook } from "./outlook";
+import { registerCalendly } from "./calendly";
 
 let registered = false;
 
@@ -24,5 +25,6 @@ export function registerAllProviders(): void {
   registerGoogleSheets();
   registerGmail();
   registerOutlook();
+  registerCalendly();
   registered = true;
 }
