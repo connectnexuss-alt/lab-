@@ -10,6 +10,7 @@ interface ScreenHeaderProps {
   sidebarOpen?: boolean;
   onToggleSidebar?: () => void;
   actions?: ReactNode;
+  showConnectionStatus?: boolean;
 }
 
 /**
@@ -22,6 +23,7 @@ export default function ScreenHeader({
   sidebarOpen = false,
   onToggleSidebar,
   actions,
+  showConnectionStatus = true,
 }: ScreenHeaderProps) {
   const connected = useOpenCodeStore((s) => s.status?.connected ?? false);
 
@@ -52,15 +54,17 @@ export default function ScreenHeader({
             )}
           </div>
         </div>
-        <span
-          className={`chip ${connected ? "border-emerald-600/40" : ""}`}
-          title={connected ? "Connected to OpenCode" : "OpenCode offline"}
-        >
+        {showConnectionStatus && (
           <span
-            className={`h-1.5 w-1.5 rounded-full ${connected ? "bg-emerald-500" : "bg-muted-foreground/40"}`}
-          />
-          {connected ? "connected" : "offline"}
-        </span>
+            className={`chip ${connected ? "border-emerald-600/40" : ""}`}
+            title={connected ? "Connected to OpenCode" : "OpenCode offline"}
+          >
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${connected ? "bg-emerald-500" : "bg-muted-foreground/40"}`}
+            />
+            {connected ? "connected" : "offline"}
+          </span>
+        )}
       </div>
       {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
     </header>

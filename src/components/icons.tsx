@@ -233,6 +233,87 @@ export function PulseIcon({ className }: IconProps) {
   );
 }
 
+export function ChevronRightIcon({ className }: IconProps) {
+  return (
+    <Icon className={className}>
+      <path d="m9 18 6-6-6-6" />
+    </Icon>
+  );
+}
+
+export function CpuIcon({ className }: IconProps) {
+  return (
+    <Icon className={className}>
+      <rect x="4" y="4" width="16" height="16" rx="2" />
+      <path d="M4 12h16" />
+      <path d="M12 4v16" />
+      <path d="M8 8h8" />
+      <path d="M8 16h8" />
+    </Icon>
+  );
+}
+
+export function PaletteIcon({ className }: IconProps) {
+  return (
+    <Icon className={className}>
+      <circle cx="13.5" cy="6.5" r="2.5" />
+      <circle cx="18.5" cy="10.5" r="2.5" />
+      <circle cx="10.5" cy="17.5" r="2.5" />
+      <path d="M13.5 9l3.5 3.5-4.5 4.5H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5.5l4.5 4.5Z" />
+    </Icon>
+  );
+}
+
+export function LayoutIcon({ className }: IconProps) {
+  return (
+    <Icon className={className}>
+      <rect x="3" y="3" width="18" height="18" rx="2" />
+      <path d="M3 9h18" />
+      <path d="M9 21V9" />
+    </Icon>
+  );
+}
+
+export function KeyIcon({ className }: IconProps) {
+  return (
+    <Icon className={className}>
+      <path d="M15.5 7.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0Z" />
+      <path d="m21 21-4.5-4.5" />
+      <path d="M15 15l4.5 4.5" />
+    </Icon>
+  );
+}
+
+export function DatabaseIcon({ className }: IconProps) {
+  return (
+    <Icon className={className}>
+      <ellipse cx="12" cy="5" rx="9" ry="3" />
+      <path d="M3 5v14a9 3 0 0 0 18 0V5" />
+      <path d="M3 12a9 3 0 0 0 18 0" />
+    </Icon>
+  );
+}
+
+export function ActivityIcon({ className }: IconProps) {
+  return (
+    <Icon className={className}>
+      <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
+    </Icon>
+  );
+}
+
+export function PuzzleIcon({ className }: IconProps) {
+  return (
+    <Icon className={className}>
+      <path d="M19 3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14Z" />
+      <path d="M9 9h.01" />
+      <path d="M15 9h.01" />
+      <path d="M9 15h.01" />
+      <path d="M15 15h.01" />
+    </Icon>
+  );
+}
+
 export function PlugIcon({ className }: IconProps) {
   return (
     <Icon className={className}>

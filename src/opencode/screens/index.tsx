@@ -5,6 +5,7 @@ import WorkspaceScreen from "./WorkspaceScreen";
 import ProjectsScreen from "./ProjectsScreen";
 import MonitorScreen from "./MonitorScreen";
 import DiagnosticsScreen from "./DiagnosticsScreen";
+import SettingsScreen from "./SettingsScreen";
 import PluginsScreen from "./PluginsScreen";
 
 interface OpenCodeScreenProps {
@@ -19,6 +20,7 @@ interface OpenCodeScreenProps {
  */
 export default function OpenCodeScreen({ view, sidebarOpen, onToggleSidebar }: OpenCodeScreenProps) {
   const props = { sidebarOpen, onToggleSidebar };
+
   switch (view) {
     case "agent-workspace":
       return <WorkspaceScreen {...props} />;
@@ -30,6 +32,8 @@ export default function OpenCodeScreen({ view, sidebarOpen, onToggleSidebar }: O
       return <DiagnosticsScreen {...props} />;
     case "plugins":
       return <PluginsScreen {...props} />;
+    case "settings":
+      return <SettingsScreen {...props} />;
     default:
       return <WorkspaceScreen {...props} />;
   }

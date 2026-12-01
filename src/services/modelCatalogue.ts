@@ -1,4 +1,4 @@
-// Configurable catalogue of Ollama models Nexuss can set up automatically,
+// Configurable catalogue of local AI models Nexuss can set up automatically,
 // plus the device-aware recommendation rules used by the local AI setup flow.
 //
 // Nothing here is hardcoded to a single model: the catalogue is a plain data
@@ -12,7 +12,7 @@ const GB = 1024 ** 3;
 export type ModelTier = "lightweight" | "balanced" | "capable";
 
 export interface CatalogueModel {
-  /** Ollama model id used with the pull API. */
+  /** Model id used with the pull/download API. */
   id: string;
   label: string;
   tier: ModelTier;
@@ -34,7 +34,7 @@ export interface CatalogueModel {
  * Default recommendation catalogue. Approximate sizes are registry
  * approximations and are always shown to the user before a download starts.
  */
-export const OLLAMA_MODEL_CATALOGUE: CatalogueModel[] = [
+export const LOCAL_MODEL_CATALOGUE: CatalogueModel[] = [
   {
     id: "qwen2.5:0.5b",
     label: "Qwen 2.5 0.5B",
@@ -130,7 +130,7 @@ export async function getDeviceProfile(): Promise<DeviceProfile> {
   return { ramGB, freeDiskBytes, os };
 }
 
-/** Parse Ollama parameter sizes like "7.6B", "13B", "0.5B" into a number. */
+/** Parse parameter sizes like "7.6B", "13B", "0.5B" into a number. */
 export function parseParamCount(raw?: string): number | null {
   if (!raw) return null;
   const m = /^\s*(\d+(?:\.\d+)?)\s*([KMB])?\s*$/i.exec(raw);
@@ -170,7 +170,7 @@ export function compatibleCatalogueModels(device: DeviceProfile): CatalogueModel
   const budget = ramBudgetBytes(device);
   const diskBudget =
     device.freeDiskBytes != null ? device.freeDiskBytes * DISK_BUDGET_FACTOR : null;
-  const filtered = OLLAMA_MODEL_CATALOGUE.filter((m) => {
+  const filtered = LOCAL_MODEL_CATALOGUE.filter((m) => {
     if (budget != null && m.ramBytes > budget) return false;
     if (diskBudget != null && m.downloadBytes > diskBudget) return false;
     return true;
@@ -178,7 +178,7 @@ export function compatibleCatalogueModels(device: DeviceProfile): CatalogueModel
   // Everything was filtered out (very small device): fall back to the
   // lightest options rather than showing an empty list.
   if (filtered.length === 0) {
-    return [...OLLAMA_MODEL_CATALOGUE].sort((a, b) => a.ramBytes - b.ramBytes).slice(0, 2);
+    return [...LOCAL_MODEL_CATALOGUE].sort((a, b) => a.ramBytes - b.ramBytes).slice(0, 2);
   }
   return filtered;
 }

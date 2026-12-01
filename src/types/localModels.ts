@@ -1,14 +1,12 @@
-export type LocalProviderType = "ollama" | "lmstudio" | "vllm" | "generic";
+export type LocalProviderType = "lmstudio" | "vllm" | "generic";
 
 export const LOCAL_PROVIDER_LABELS: Record<LocalProviderType, string> = {
-  ollama: "Ollama",
   lmstudio: "LM Studio",
   vllm: "vLLM",
   generic: "Generic OpenAI-compatible",
 };
 
 export const LOCAL_PROVIDER_DEFAULT_ENDPOINTS: Record<LocalProviderType, string> = {
-  ollama: "http://localhost:11434/v1",
   lmstudio: "http://localhost:1234/v1",
   vllm: "http://localhost:8000/v1",
   generic: "http://localhost:8000/v1",
@@ -57,7 +55,7 @@ export interface DiscoveredOllamaModel {
 
 export type LocalHealthStatus = "connected" | "not_connected" | "error" | "disabled";
 
-/** Normalize endpoint: handle Ollama bare host, trailing slash, etc. */
+/** Normalize endpoint: handle bare host, trailing slash, etc. */
 export function normalizeEndpoint(input: string, providerType: LocalProviderType = "generic"): string {
   let raw = input.trim();
   if (!raw) return raw;
@@ -66,10 +64,7 @@ export function normalizeEndpoint(input: string, providerType: LocalProviderType
   try {
     const url = new URL(raw);
     let pathname = url.pathname.replace(/\/+$/, "");
-    // Ollama special: bare http://localhost:11434 -> /v1
-    if (providerType === "ollama" && (pathname === "" || pathname === "/")) {
-      pathname = "/v1";
-    } else if (pathname === "") {
+    if (pathname === "") {
       pathname = "/v1";
     } else if (pathname === "/v1") {
       // already correct
@@ -109,43 +104,4 @@ export function validateEndpoint(input: string): string | null {
   } catch {
     return "Invalid endpoint URL.";
   }
-}
-
-// --- Environment helpers for Ollama local vs production ---
-
-/** True when running inside Nexuss Desktop (Electron) where window.nexussDesktop is exposed. */
-export function isDesktop(): boolean {
-  if (typeof window === "undefined") return false;
-  return !!(window as unknown as { nexussDesktop?: unknown }).nexussDesktop;
-}
-
-/** True when running on http://localhost:3000 or http://127.0.0.1:3000 (local dev). */
-export function isLocalDev(): boolean {
-  if (typeof window === "undefined") return false;
-  const host = window.location.hostname;
-  return host === "localhost" || host === "127.0.0.1" || host === "::1";
-}
-
-/** True when running on production web (https://www.nexuss.in, https://nexuss.in, https://*.vercel.app). */
-export function isProductionWeb(): boolean {
-  if (typeof window === "undefined") return false;
-  if (isDesktop()) return false;
-  if (isLocalDev()) return false;
-  const protocol = window.location.protocol;
-  const host = window.location.hostname;
-  // Any https host that is not localhost is considered production web
-  if (protocol === "https:") return true;
-  // Also treat vercel preview and nexuss.in as production even if http (should not happen)
-  if (host.includes("nexuss.in") || host.includes("vercel.app")) return true;
-  return false;
-}
-
-/** Whether the browser can directly fetch http://localhost:11434 (local dev or desktop). */
-export function canUseLocalModelsDirect(): boolean {
-  if (typeof window === "undefined") return true; // for tests/SSR, allow
-  return isDesktop() || isLocalDev();
-}
-
-export function getLocalModelProductionMessage(): string {
-  return "Ollama runs locally on your own machine. Local models are only available when using Nexuss Desktop or running Nexuss locally at http://localhost:3000. Production https://www.nexuss.in cannot directly access your localhost Ollama. Please use Nexuss Desktop or run npm run dev locally to chat with Ollama at http://localhost:11434.";
 }

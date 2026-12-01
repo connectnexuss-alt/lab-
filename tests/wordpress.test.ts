@@ -1,25 +1,28 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { requestWordPressWithDnsPin } from "../src/server/plugins/providers/wordpress/client";
 
 const credentials = {
-  siteUrl: "http://localhost:8080/wp",
   username: "test-wp-user",
   applicationPassword: "abcd efgh ijkl mnop qrst uvwx",
 };
-const originalFetch = globalThis.fetch;
 let fetchMock: (url: string, init?: RequestInit) => Response | Promise<Response>;
 let requestCount = 0;
 let dataDir: string;
+let mockServer: Server;
+let mockOrigin: string;
+let testSiteUrl: string;
+let lastHostHeader = "";
 let storeModule: typeof import("../src/server/store");
 let providersModule: typeof import("../src/server/plugins/providers");
 let registryModule: typeof import("../src/server/plugins/registry");
 let executorModule: typeof import("../src/server/plugins/executor");
 let routesModule: typeof import("../src/server/routes/plugins");
-
-globalThis.fetch = (input, init) => fetchMock(String(input), init);
 
 function wpEntity(id: number, type: "post" | "page" = "post") {
   return {
@@ -44,7 +47,7 @@ function jsonResponse(
   return Response.json(body, { status, headers });
 }
 
-async function connectWordPress(siteUrl = credentials.siteUrl): Promise<Response> {
+async function connectWordPress(siteUrl = testSiteUrl): Promise<Response> {
   return routesModule.connectPOST(
     new Request("http://nexuss.test/api/plugins/wordpress/connect", {
       method: "POST",
@@ -60,6 +63,44 @@ before(async () => {
   process.env.LAB_DATA_DIR = dataDir;
   process.env.PLUGIN_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64");
   process.env.NODE_ENV = "test";
+  mockServer = createServer((request, response) => {
+    const chunks: Buffer[] = [];
+    request.on("data", (chunk: Buffer | string) => {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    });
+    request.on("end", () => {
+      void (async () => {
+        const headers = new Headers();
+        for (const [name, value] of Object.entries(request.headers)) {
+          if (value === undefined) continue;
+          if (Array.isArray(value)) {
+            for (const item of value) headers.append(name, item);
+          } else {
+            headers.set(name, value);
+          }
+        }
+        lastHostHeader = headers.get("host") ?? "";
+        const body = Buffer.concat(chunks);
+        const init: RequestInit = {
+          method: request.method ?? "GET",
+          headers,
+          ...(body.length > 0 ? { body: body.toString("utf8") } : {}),
+        };
+        const upstream = await fetchMock(`${mockOrigin}${request.url ?? "/"}`, init);
+        response.writeHead(upstream.status, Object.fromEntries(upstream.headers.entries()));
+        response.end(Buffer.from(await upstream.arrayBuffer()));
+      })().catch((error: unknown) =>
+        response.destroy(error instanceof Error ? error : new Error(String(error)))
+      );
+    });
+  });
+  await new Promise<void>((resolve, reject) => {
+    mockServer.once("error", reject);
+    mockServer.listen(0, "127.0.0.1", resolve);
+  });
+  const address = mockServer.address() as AddressInfo;
+  mockOrigin = `http://127.0.0.1:${address.port}`;
+  testSiteUrl = `${mockOrigin}/wp`;
   [storeModule, providersModule, registryModule, executorModule, routesModule] =
     await Promise.all([
       import("../src/server/store"),
@@ -84,7 +125,9 @@ beforeEach(async () => {
 
 after(async () => {
   storeModule.resetStoreForTests();
-  globalThis.fetch = originalFetch;
+  await new Promise<void>((resolve, reject) => {
+    mockServer.close((error) => (error ? reject(error) : resolve()));
+  });
   await rm(dataDir, { recursive: true, force: true });
 });
 
@@ -155,7 +198,11 @@ test("connect route validates credentials and stores them encrypted", async () =
     new Request("http://nexuss.test/api/plugins/wordpress/connect", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...credentials, applicationPassword: "not-an-app-password" }),
+      body: JSON.stringify({
+        ...credentials,
+        siteUrl: testSiteUrl,
+        applicationPassword: "not-an-app-password",
+      }),
     }),
     { params: Promise.resolve({ id: "wordpress" }) }
   );
@@ -270,6 +317,42 @@ test("holds every write for approval and executes approved content writes", asyn
     status: "draft",
   });
   assert.deepEqual(requests[3].body, { status: "private", parent: 0 });
+});
+
+test("pins WordPress requests to the DNS address that passed validation", async () => {
+  let resolutionCount = 0;
+  const rebindResolver = async () => {
+    resolutionCount++;
+    return [
+      {
+        address: resolutionCount === 1 ? "127.0.0.1" : "10.0.0.1",
+        family: 4,
+      },
+    ];
+  };
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => {
+    throw new Error("Unpinned fetch must not be used.");
+  };
+
+  try {
+    const response = await requestWordPressWithDnsPin(
+      `http://localhost:${new URL(mockOrigin).port}/wp/wp-json/wp/v2/users/me`,
+      {
+        method: "GET",
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(5_000),
+      },
+      rebindResolver
+    );
+    assert.equal(response.status, 200);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  assert.equal(resolutionCount, 1);
+  assert.equal(lastHostHeader, `localhost:${new URL(mockOrigin).port}`);
+  assert.equal(requestCount, 1);
 });
 
 test("rejects invalid tool inputs and private network destinations", async () => {
