@@ -1,14 +1,13 @@
 import type { LocalProviderType } from "@/types/localModels";
-import { DISCOVERED_OLLAMA_MODELS } from "@/data/mockData";
 
 /**
  * Mocked local-model service layer.
- * In the real app this talks to Ollama / LM Studio / vLLM directly from the
+ * In the real app this talks to LM Studio / vLLM / generic OpenAI-compatible servers directly from the
  * browser. Here everything resolves from fixtures after a short delay so the
  * UI states (checking, connected, failed) stay realistic.
  */
 
-export interface DiscoveredOllamaModelDetailed {
+export interface DiscoveredLocalModelDetailed {
   id: string;
   modelId: string;
   name?: string;
@@ -18,14 +17,6 @@ export interface DiscoveredOllamaModelDetailed {
   family?: string;
   parameterSize?: string;
   quantization?: string;
-}
-
-export interface OllamaPullProgress {
-  status: string;
-  completed?: number;
-  total?: number;
-  percent?: number;
-  bytesPerSecond?: number;
 }
 
 export interface LocalEndpointTestResult {
@@ -38,7 +29,6 @@ const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** A short, deterministic model list per OpenAI-compatible provider type. */
 const FAKE_MODELS: Record<LocalProviderType, string[]> = {
-  ollama: DISCOVERED_OLLAMA_MODELS.map((m) => m.modelId),
   lmstudio: ["meta-llama/llama-3.2-3b-instruct", "qwen/qwen2.5-7b-instruct"],
   vllm: ["mistralai/mistral-7b-instruct-v0.3"],
   generic: ["local-model-a", "local-model-b"]
@@ -62,11 +52,12 @@ export async function testLocalEndpoint(
   };
 }
 
-export async function discoverOllamaModelsDetailed(
-  _endpoint?: string
-): Promise<DiscoveredOllamaModelDetailed[]> {
+export async function discoverLocalModelsDetailed(
+  _endpoint?: string,
+  _providerType?: LocalProviderType
+): Promise<DiscoveredLocalModelDetailed[]> {
   await delay(500);
-  return DISCOVERED_OLLAMA_MODELS;
+  return [];
 }
 
 export async function verifyLocalChat(

@@ -16,16 +16,13 @@ import {
   LOCAL_PROVIDER_DEFAULT_ENDPOINTS,
   LocalProviderType,
   validateEndpoint,
-  normalizeEndpoint,
-  isProductionWeb
+  normalizeEndpoint
 } from "@/types/localModels";
 import { ChevronDownIcon } from "@/components/icons";
-import LocalSetupPanel from "@/components/LocalSetupPanel";
 
 const CLOUD_PROVIDERS: ProviderType[] = ["groq", "gemini", "openrouter"];
 
 const LOCAL_PROVIDER_TYPES: LocalProviderType[] = [
-  "ollama",
   "lmstudio",
   "vllm",
   "generic"
@@ -33,15 +30,13 @@ const LOCAL_PROVIDER_TYPES: LocalProviderType[] = [
 
 /** Product-facing one-liners shown when picking a provider to connect. */
 const PROVIDER_BLURB: Record<LocalProviderType, string> = {
-  ollama: "Run AI models locally with Ollama",
   lmstudio: "Connect models running through LM Studio",
   vllm: "Connect a vLLM server",
   generic: "Use a custom OpenAI-compatible local endpoint"
 };
 
-/** Provider-aware primary action, e.g. "Connect Ollama". */
+/** Provider-aware primary action, e.g. "Connect LM Studio". */
 const CONNECT_LABEL: Record<LocalProviderType, string> = {
-  ollama: "Connect Ollama",
   lmstudio: "Connect LM Studio",
   vllm: "Connect vLLM",
   generic: "Connect"
@@ -64,7 +59,7 @@ type CardState =
   | "checking";
 
 interface LocalProviderEntry {
-  /** Stable id for the card: persisted row id, "ollama", or "pending:<type>". */
+  /** Stable id for the card: persisted row id, or "pending:<type>". */
   key: string;
   /** Persisted LocalProvider id, or null when only known through discovery. */
   id: string | null;
@@ -88,18 +83,10 @@ interface EndpointCheck {
   models: string[];
 }
 
-/**
- * Human-readable connection failures. Raw errors (CORS, stack traces, HTTP
- * details) never reach the normal setup flow.
- */
+/** Human-readable connection failures. Raw errors (CORS, stack traces, HTTP
+ * details) never reach the normal setup flow. */
 function connectionFailureMessage(type: LocalProviderType): string {
   const name = LOCAL_PROVIDER_LABELS[type];
-  if (isProductionWeb()) {
-    return `Local AI runs on your own computer, so ${name} can't be reached from the hosted app. Open Nexuss on your computer to connect.`;
-  }
-  if (type === "generic") {
-    return "Couldn't connect to that server. Make sure it's running and try again.";
-  }
   return `Couldn't connect to ${name}. Make sure ${name} is running and try again.`;
 }
 
@@ -232,12 +219,6 @@ export default function ModelsSettings() {
   const updateLocalProvider = useLocalModelStore((s) => s.updateProvider);
   const addLocalModel = useLocalModelStore((s) => s.addModel);
   const getProviderForModel = useLocalModelStore((s) => s.getProviderForModel);
-  const discoveredOllamaModels = useLocalModelStore((s) => s.discoveredOllamaModels);
-  const ollamaStatus = useLocalModelStore((s) => s.ollamaStatus);
-  const refreshOllamaModels = useLocalModelStore((s) => s.refreshOllamaModels);
-  const clearDiscoveredOllamaModels = useLocalModelStore(
-    (s) => s.clearDiscoveredOllamaModels
-  );
 
   // ---- Connection flow state (one card per provider) ----
   const [connectingKey, setConnectingKey] = useState<string | null>(null);
@@ -246,7 +227,6 @@ export default function ModelsSettings() {
   const [advancedOpen, setAdvancedOpen] = useState<Record<string, boolean>>({});
   const [pendingTypes, setPendingTypes] = useState<LocalProviderType[]>([]);
   const [chooserOpen, setChooserOpen] = useState(false);
-  const [setupOpen, setSetupOpen] = useState(false);
   const [endpointChecks, setEndpointChecks] = useState<Record<string, EndpointCheck>>({});
   const [checkingIds, setCheckingIds] = useState<string[]>([]);
   const [activeLocalKey, setActiveLocalKey] = useState<string | null>(null);
@@ -254,16 +234,6 @@ export default function ModelsSettings() {
   useEffect(() => {
     if (!localHydrated) void hydrateLocal();
   }, [localHydrated, hydrateLocal]);
-
-  // Refresh an already-connected Ollama as soon as the panel opens. A user who
-  // has never connected stays on the chooser — discovery only runs on Connect.
-  useEffect(() => {
-    if (!localHydrated) return;
-    const persisted = useLocalModelStore
-      .getState()
-      .providers.some((p) => p.providerType === "ollama" && p.enabled);
-    if (persisted) void refreshOllamaModels();
-  }, [localHydrated, refreshOllamaModels]);
 
   // Quiet validation of persisted non-Ollama providers so their cards show an
   // accurate Connected / Not connected state after a reload.
@@ -291,55 +261,23 @@ export default function ModelsSettings() {
   useEffect(() => {
     if (!localHydrated) return;
     for (const p of localProviders) {
-      if (p.providerType === "ollama" || !p.enabled) continue;
+      if (!p.enabled) continue;
       if (endpointChecks[p.id] || checkingIds.includes(p.id)) continue;
       void runCheck(p.id, p.endpoint, p.providerType, p.apiKey);
     }
   }, [localHydrated, localProviders, endpointChecks, checkingIds, runCheck]);
 
-  // Keep the selection valid: if the selected Ollama model was deleted, clear it
-  // instead of silently switching to another one.
+  // Keep the selection valid: if the selected model was deleted, clear it
   useEffect(() => {
     if (provider !== "local") return;
-    if (ollamaStatus !== "connected" || discoveredOllamaModels.length === 0) return;
-    const stillExists =
-      discoveredOllamaModels.some((m) => m.modelId === model) ||
-      localModels.some((m) => m.modelId === model && m.enabled);
+    const stillExists = localModels.some((m) => m.modelId === model && m.enabled);
     if (!stillExists && model) setModel("");
-  }, [discoveredOllamaModels, localModels, provider, model, ollamaStatus, setModel]);
+  }, [localModels, provider, model, setModel]);
 
   const localEntries = useMemo<LocalProviderEntry[]>(() => {
     const entries: LocalProviderEntry[] = [];
 
-    const persistedOllama = localProviders.find((p) => p.providerType === "ollama");
-    let ollamaConnection: ConnectionStatus;
-    if (persistedOllama && !persistedOllama.enabled) {
-      ollamaConnection = "disconnected";
-    } else if (ollamaStatus === "connected") {
-      ollamaConnection = "connected";
-    } else if (ollamaStatus === "not_connected" || ollamaStatus === "error") {
-      ollamaConnection = "disconnected";
-    } else {
-      // "idle" / "loading": only a row we already persisted is worth probing —
-      // a fresh provider waits for the user to press Connect.
-      ollamaConnection = persistedOllama ? "checking" : "disconnected";
-    }
-    entries.push({
-      key: persistedOllama ? persistedOllama.id : "ollama",
-      id: persistedOllama?.id ?? null,
-      name: persistedOllama?.name || "Ollama",
-      providerType: "ollama",
-      endpoint: persistedOllama?.endpoint || LOCAL_PROVIDER_DEFAULT_ENDPOINTS.ollama,
-      enabled: persistedOllama?.enabled ?? true,
-      status: ollamaConnection,
-      statusLabel:
-        persistedOllama && !persistedOllama.enabled
-          ? "Disabled"
-          : STATUS_LABEL[ollamaConnection]
-    });
-
     for (const p of localProviders) {
-      if (p.providerType === "ollama") continue;
       const check = endpointChecks[p.id];
       const status: ConnectionStatus = !p.enabled
         ? "disconnected"
@@ -363,7 +301,7 @@ export default function ModelsSettings() {
     }
 
     return entries;
-  }, [localProviders, ollamaStatus, endpointChecks, checkingIds]);
+  }, [localProviders, endpointChecks, checkingIds]);
 
   // A stale failure message is meaningless once the provider reports connected.
   useEffect(() => {
@@ -390,7 +328,7 @@ export default function ModelsSettings() {
     localHydrated && localProviders.length === 0 && pendingTypes.length === 0;
 
   useEffect(() => {
-    if (firstRun) setSetupOpen(true);
+    if (firstRun) setChooserOpen(true);
   }, [firstRun]);
 
   const cardEntries = useMemo<LocalProviderEntry[]>(() => {
@@ -425,7 +363,7 @@ export default function ModelsSettings() {
 
   // The manual chooser is the advanced path — the guided setup panel owns
   // first-run and the "+ Add Local Provider" entry.
-  const chooserVisible = chooserOpen && !setupOpen;
+  const chooserVisible = chooserOpen;
 
   const activeLocal = useMemo<LocalProviderEntry | null>(() => {
     if (activeLocalKey) {
@@ -445,17 +383,6 @@ export default function ModelsSettings() {
   const optionsFor = useCallback(
     (entry: LocalProviderEntry | null): ModelOption[] => {
       if (!entry) return [];
-      if (entry.providerType === "ollama") {
-        // Live discovery is the source of truth for Ollama; persisted rows are
-        // never shown as installed models once the endpoint is unreachable.
-        // A refresh (status "checking") keeps the last known list visible.
-        if (entry.status === "disconnected") return [];
-        return discoveredOllamaModels.map((m) => ({
-          id: m.modelId,
-          label: m.modelId,
-          meta: formatMeta(m)
-        }));
-      }
       const persisted = localModels
         .filter((m) => m.providerId === entry.id && m.enabled)
         .map((m) => ({ id: m.modelId, label: m.displayName || m.modelId, meta: formatMeta(m) }));
@@ -466,7 +393,7 @@ export default function ModelsSettings() {
       }
       return options;
     },
-    [discoveredOllamaModels, localModels, endpointChecks]
+    [localModels, endpointChecks]
   );
 
   const modelOptions = useMemo<ModelOption[]>(() => {
@@ -544,10 +471,6 @@ export default function ModelsSettings() {
 
   /** Reuses the existing discovery / validation mechanism for one provider. */
   const refreshEntry = async (entry: LocalProviderEntry) => {
-    if (entry.providerType === "ollama") {
-      await refreshOllamaModels(endpointFor(entry));
-      return;
-    }
     if (!entry.id) return;
     const persisted = useLocalModelStore
       .getState()
@@ -570,39 +493,6 @@ export default function ModelsSettings() {
     clearConnectError(entry.key);
 
     try {
-      if (entry.providerType === "ollama") {
-        await refreshOllamaModels(endpoint);
-        const st = useLocalModelStore.getState();
-        if (st.ollamaStatus !== "connected") {
-          if (entry.id) {
-            setEndpointChecks((prev) => ({
-              ...prev,
-              [entry.id!]: { ok: false, message: "", models: [] }
-            }));
-          }
-          setConnectError((prev) => ({
-            ...prev,
-            [entry.key]: connectionFailureMessage("ollama")
-          }));
-          return;
-        }
-        const normalized = normalizeEndpoint(endpoint, "ollama");
-        let row = st.providers.find((p) => p.providerType === "ollama");
-        if (!row) {
-          row = await addLocalProvider({
-            name: "Ollama",
-            providerType: "ollama",
-            endpoint: normalized
-          });
-        } else if (row.endpoint !== normalized || !row.enabled) {
-          await updateLocalProvider(row.id, { endpoint: normalized, enabled: true });
-        }
-        setActiveLocalKey(row.id);
-        const first = st.discoveredOllamaModels[0]?.modelId;
-        if (first) await selectLocalModel(first);
-        return;
-      }
-
       // OpenAI-compatible providers (LM Studio, vLLM, custom endpoints) reuse
       // the same test/discovery helper the app already uses everywhere.
       const type = entry.providerType;
@@ -638,7 +528,8 @@ export default function ModelsSettings() {
         await updateLocalProvider(row.id, { endpoint: normalized, enabled: true });
       }
       setActiveLocalKey(row.id);
-      for (const m of models) {        try {
+      for (const m of models) {
+        try {
           await addLocalModel(row.id, m);
         } catch {
           // Best-effort persistence — discovery already succeeded.
@@ -670,7 +561,6 @@ export default function ModelsSettings() {
           endpoint: normalizeEndpoint(endpointFor(entry), entry.providerType)
         }));
       await updateLocalProvider(target.id, { enabled: false });
-      if (entry.providerType === "ollama") clearDiscoveredOllamaModels();
       clearConnectError(entry.key);
       setActiveLocalKey((prev) => (prev === entry.key ? null : prev));
 
@@ -961,10 +851,10 @@ export default function ModelsSettings() {
           <h4 className="text-[10px] font-mono font-bold uppercase tracking-wider text-muted-foreground">
             Local Providers
           </h4>
-          {!setupOpen && !chooserVisible && missingTypes.length > 0 && (
+          {!chooserVisible && missingTypes.length > 0 && (
             <button
               type="button"
-              onClick={() => setSetupOpen(true)}
+              onClick={() => setChooserOpen(true)}
               className="rounded-xl bg-primary text-primary-foreground px-3 py-1 text-xs font-semibold hover:opacity-90 cursor-pointer"
             >
               + Add Local Provider
@@ -976,16 +866,6 @@ export default function ModelsSettings() {
           <p className="text-[11px] font-mono text-muted-foreground">Loading local providers…</p>
         ) : (
           <div className="space-y-2">
-            {setupOpen && localHydrated && (
-              <LocalSetupPanel
-                onClose={() => setSetupOpen(false)}
-                onAdvanced={() => {
-                  setSetupOpen(false);
-                  setChooserOpen(true);
-                }}
-              />
-            )}
-
             {chooserVisible && (
               <ProviderChooser
                 types={missingTypes.length > 0 ? missingTypes : LOCAL_PROVIDER_TYPES}
@@ -996,7 +876,7 @@ export default function ModelsSettings() {
 
             {cardEntries.map((entry) => renderCard(entry))}
 
-            {!chooserVisible && !setupOpen && cardEntries.length === 0 && (
+            {!chooserVisible && cardEntries.length === 0 && (
               <p className="text-[11px] text-muted-foreground">No local providers yet.</p>
             )}
           </div>

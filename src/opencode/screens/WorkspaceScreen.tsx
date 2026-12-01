@@ -41,6 +41,7 @@ export default function WorkspaceScreen({ sidebarOpen, onToggleSidebar }: Worksp
   const notify = useOpenCodeStore((s) => s.notify);
   const clearEvents = useOpenCodeStore((s) => s.clearEvents);
   const setView = useViewStore((s) => s.setView);
+  const setSettingsView = useViewStore((s) => s.setSettingsView);
 
   const [sessions, setSessions] = useState<SessionRow[]>([]);
   const [showAllSessions, setShowAllSessions] = useState(false);
@@ -494,7 +495,7 @@ export default function WorkspaceScreen({ sidebarOpen, onToggleSidebar }: Worksp
               <ModelSelector
                 selectedModel={model}
                 onSelect={(v) => void selectModel(v)}
-                onConnectProvider={() => setView("diagnostics")}
+                onConnectProvider={() => { setView("settings"); setSettingsView("diagnostics"); }}
                 disabled={!connected}
               />
             </div>
@@ -597,26 +598,26 @@ export default function WorkspaceScreen({ sidebarOpen, onToggleSidebar }: Worksp
 
           <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
             {!sessionID && (
-              <div className="mx-auto mt-16 max-w-md text-center">
-                <div className="mb-3 font-mono text-3xl text-primary">❯</div>
-                <h2 className="font-mono text-sm text-foreground">No active session</h2>
-                <p className="mt-2 text-[12.5px] leading-relaxed text-muted-foreground">
-                  Select a project, then press <span className="font-mono text-primary">New session</span>.
-                  Nexuss creates a real OpenCode session bound to that directory.
-                </p>
-                <div className="mt-4 flex justify-center gap-2">
-                  {!connected && (
-                    <button className="btn btn-primary" onClick={() => setView("diagnostics")}>
-                      Go to Diagnostics
-                    </button>
-                  )}
-                  {connected && (
-                    <button className="btn" onClick={() => setView("projects")}>
-                      Choose a project
-                    </button>
-                  )}
-                </div>
+<div className="mx-auto mt-16 max-w-md text-center">
+              <div className="mb-3 font-mono text-3xl text-primary">❯</div>
+              <h2 className="font-mono text-sm text-foreground">No active session</h2>
+              <p className="mt-2 text-[12.5px] leading-relaxed text-muted-foreground">
+                Select a project, then press <span className="font-mono text-primary">New session</span>.
+                Nexuss creates a real OpenCode session bound to that directory.
+              </p>
+              <div className="mt-4 flex justify-center gap-2">
+                {!connected && (
+                  <button className="btn btn-primary" onClick={() => { setView("settings"); setSettingsView("diagnostics"); }}>
+                    Go to Diagnostics
+                  </button>
+                )}
+                {connected && (
+                  <button className="btn" onClick={() => setView("projects")}>
+                    Choose a project
+                  </button>
+                )}
               </div>
+            </div>
             )}
 
             <div className="mx-auto max-w-[860px] space-y-3">

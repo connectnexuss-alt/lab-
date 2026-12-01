@@ -1,14 +1,68 @@
 import { create } from "zustand";
 import type { Chat, Message, ProviderType, ChatState } from "@/types";
 import { generateTitle } from "@/utils/providerLabels";
-import { MOCK_REPLIES, initialChats, initialMessages, MOCK_USER } from "@/data/mockData";
+import { MOCK_REPLIES, MOCK_USER } from "@/data/mockData";
 import { useUsageStore } from "@/store/usageStore";
+import { apiGet, apiSend } from "@/opencode/api";
 
 /**
- * Mock chat store.
- * Same public API as the Nexuss chat store so the UI can be ported as-is, but
- * assistant replies are simulated locally — no network requests are made.
+ * Chat store using OpenCode session integration.
+ * Sessions are created and managed through the OpenCode backend.
  */
+
+interface OpenCodeSession {
+  id: string;
+  title: string;
+  directory: string;
+  agent?: string;
+  model?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+interface OpenCodeMessage {
+  kind: "user" | "assistant" | "tool" | "reasoning" | "step" | "error" | "system";
+  id: string;
+  messageID: string;
+  text?: string;
+  tool?: string;
+  toolState?: string;
+  toolInput?: unknown;
+  toolOutput?: unknown;
+  error?: string;
+  at: number;
+}
+
+function mapOpenCodeMessage(m: OpenCodeMessage): Message {
+  let role: Message["role"] = "user";
+  if (m.kind === "assistant") role = "assistant";
+  else if (m.kind === "tool") role = "user";
+  else if (m.kind === "error") role = "assistant";
+  else if (m.kind === "system") role = "assistant";
+
+  return {
+    id: m.id,
+    chatId: m.messageID,
+    role,
+    content: m.text ?? m.error ?? "",
+    timestamp: m.at
+  };
+}
+
+function newId(): string {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function applyTheme(theme: string): void {
+  if (typeof window === "undefined") return;
+  document.documentElement.classList.toggle("dark", theme === "dark");
+  try {
+    window.localStorage.setItem("theme", theme);
+  } catch {
+    /* storage unavailable — theme still applies for this session */
+  }
+}
 
 interface ChatStore extends ChatState {
   theme: string;
@@ -32,24 +86,6 @@ interface ChatStore extends ChatState {
   ) => Promise<void>;
   regenerateResponse: (messageId: string, image?: string) => Promise<void>;
 }
-
-function newId(): string {
-  if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
-  return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-}
-
-function applyTheme(theme: string): void {
-  if (typeof window === "undefined") return;
-  document.documentElement.classList.toggle("dark", theme === "dark");
-  try {
-    window.localStorage.setItem("theme", theme);
-  } catch {
-    /* storage unavailable — theme still applies for this session */
-  }
-}
-
-/** Message store per conversation (in-memory replacement for IndexedDB). */
-const messageCache: Record<string, Message[]> = { ...initialMessages };
 
 let streamTimer: number | null = null;
 let streamAbort = false;
@@ -80,6 +116,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
 
   hydrate: async () => {
     if (get().chats.length > 0) return;
+
     let theme = "dark";
     try {
       theme = window.localStorage.getItem("theme") ?? "dark";
@@ -87,8 +124,27 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       /* ignore */
     }
     applyTheme(theme);
-    const chats = [...initialChats];
-    set({ chats, theme, currentChat: chats[0], messages: messageCache[chats[0].id] ?? [] });
+
+    // Load real sessions from OpenCode
+    try {
+      const data = await apiGet<{ sessions: OpenCodeSession[]; count: number }>("/api/sessions");
+      const sessions = data.sessions ?? [];
+      const chats: Chat[] = sessions.map((s) => ({
+        id: s.id,
+        userId: MOCK_USER.uid,
+        title: s.title || "New chat",
+        provider: "groq", // default provider for now
+        createdAt: s.createdAt,
+        updatedAt: s.updatedAt
+      }));
+      set({ chats, theme, currentChat: chats[0] ?? null, messages: [] });
+      if (chats[0]) {
+        await get().loadChat(chats[0].id);
+      }
+    } catch (e) {
+      console.error("Failed to load sessions from OpenCode:", e);
+      set({ chats: [], theme, currentChat: null, messages: [] });
+    }
   },
 
   reset: (clearStorage) => {
@@ -112,51 +168,100 @@ export const useChatStore = create<ChatStore>((set, get) => ({
   },
 
   createNewChat: async () => {
-    const chat: Chat = {
-      id: newId(),
-      userId: MOCK_USER.uid,
-      title: "New chat",
-      provider: get().provider,
-      createdAt: Date.now(),
-      updatedAt: Date.now()
-    };
-    messageCache[chat.id] = [];
-    set((state) => ({ chats: [chat, ...state.chats], currentChat: chat, messages: [] }));
-    return chat;
+    const state = get();
+    const directory = state.provider === "local" ? "" : "auto"; // The backend will use the selected project directory
+
+    try {
+      const res = await apiSend<{ session: OpenCodeSession }>("/api/sessions", "POST", {
+        directory: undefined, // Uses current project directory from server state
+        title: "New chat",
+        agent: state.provider === "local" ? undefined : "build",
+        model: state.model
+      });
+
+      const session = res.session;
+      const chat: Chat = {
+        id: session.id,
+        userId: MOCK_USER.uid,
+        title: session.title || "New chat",
+        provider: state.provider,
+        createdAt: session.createdAt,
+        updatedAt: session.updatedAt
+      };
+
+      set((s) => ({ chats: [chat, ...s.chats], currentChat: chat, messages: [] }));
+      return chat;
+    } catch (e) {
+      const err = e as Error;
+      set({ error: `Failed to create session: ${err.message}` });
+      throw e;
+    }
   },
 
   loadChat: async (id) => {
-    const chat = get().chats.find((c) => c.id === id);
-    if (!chat) return;
-    set({ currentChat: chat, messages: messageCache[id] ?? [] });
+    set({ loading: true, error: null });
+    try {
+      const data = await apiGet<{ session: OpenCodeSession; messages: OpenCodeMessage[] }>(`/api/sessions/${id}?history=1`);
+      const messages = (data.messages ?? []).map(mapOpenCodeMessage);
+      const chat = get().chats.find((c) => c.id === id);
+      if (chat) {
+        set({ currentChat: chat, messages, loading: false });
+      } else {
+        // Session exists in OpenCode but not in local list, add it
+        const session = data.session;
+        const newChat: Chat = {
+          id: session.id,
+          userId: MOCK_USER.uid,
+          title: session.title || "New chat",
+          provider: get().provider,
+          createdAt: session.createdAt,
+          updatedAt: session.updatedAt
+        };
+        set({ chats: [newChat, ...get().chats], currentChat: newChat, messages, loading: false });
+      }
+    } catch (e) {
+      const err = e as Error;
+      set({ error: `Failed to load session: ${err.message}`, loading: false });
+    }
   },
 
   renameChat: async (id, title) => {
     const trimmed = title.trim();
     if (!trimmed) return;
-    const updatedAt = Date.now();
-    set((state) => ({
-      chats: state.chats.map((c) => (c.id === id ? { ...c, title: trimmed, updatedAt } : c)),
-      currentChat:
-        state.currentChat?.id === id
-          ? { ...state.currentChat, title: trimmed, updatedAt }
-          : state.currentChat
-    }));
+    try {
+      await apiSend(`/api/sessions/${id}`, "PATCH", { title: trimmed });
+      const updatedAt = Date.now();
+      set((state) => ({
+        chats: state.chats.map((c) => (c.id === id ? { ...c, title: trimmed, updatedAt } : c)),
+        currentChat:
+          state.currentChat?.id === id
+            ? { ...state.currentChat, title: trimmed, updatedAt }
+            : state.currentChat
+      }));
+    } catch (e) {
+      const err = e as Error;
+      set({ error: `Failed to rename: ${err.message}` });
+    }
   },
 
   deleteChat: async (id) => {
-    delete messageCache[id];
-    const wasCurrent = get().currentChat?.id === id;
-    stopTimer();
-    set((state) => ({
-      chats: state.chats.filter((c) => c.id !== id),
-      currentChat: wasCurrent ? null : state.currentChat,
-      messages: wasCurrent ? [] : state.messages,
-      isStreaming: wasCurrent ? false : state.isStreaming,
-      loading: wasCurrent ? false : state.loading,
-      streamingMessageId: wasCurrent ? null : state.streamingMessageId,
-      error: null
-    }));
+    try {
+      await apiSend(`/api/sessions/${id}`, "DELETE");
+      stopTimer();
+      const wasCurrent = get().currentChat?.id === id;
+      set((state) => ({
+        chats: state.chats.filter((c) => c.id !== id),
+        currentChat: wasCurrent ? null : state.currentChat,
+        messages: wasCurrent ? [] : state.messages,
+        isStreaming: wasCurrent ? false : state.isStreaming,
+        loading: wasCurrent ? false : state.loading,
+        streamingMessageId: wasCurrent ? null : state.streamingMessageId,
+        error: null
+      }));
+    } catch (e) {
+      const err = e as Error;
+      set({ error: `Failed to delete: ${err.message}` });
+    }
   },
 
   searchChats: async (query) => {
@@ -211,7 +316,6 @@ export const useChatStore = create<ChatStore>((set, get) => ({
     };
     const isFirstMessage = get().messages.length === 0;
 
-    messageCache[chat.id] = [...(messageCache[chat.id] ?? []), userMsg];
     set((s) => ({
       messages: [...s.messages, userMsg],
       loading: true,
@@ -222,6 +326,20 @@ export const useChatStore = create<ChatStore>((set, get) => ({
     if (isFirstMessage) {
       const title = generateTitle(text);
       get().renameChat(chat.id, title);
+    }
+
+    // Send to OpenCode session
+    try {
+      await apiSend(`/api/sessions/${chat.id}/prompt`, "POST", {
+        text,
+        agent: state.provider === "local" ? undefined : "build",
+        model: state.model,
+        async: true
+      });
+    } catch (e) {
+      const err = e as Error;
+      set({ error: `Failed to send message: ${err.message}`, loading: false });
+      return;
     }
 
     streamReply(set, get, chat.id, text);
@@ -245,7 +363,6 @@ export const useChatStore = create<ChatStore>((set, get) => ({
     const chatId = state.currentChat?.id;
     if (!chatId || !lastUser) return;
 
-    messageCache[chatId] = kept;
     set({ messages: kept, loading: true, error: null });
     streamReply(set, get, chatId, lastUser.content);
   },
@@ -260,7 +377,6 @@ export const useChatStore = create<ChatStore>((set, get) => ({
 
     const edited: Message = { ...state.messages[index], content: newContent, timestamp: Date.now() };
     const kept = state.messages.slice(0, index + 1).map((m) => (m.id === messageId ? edited : m));
-    messageCache[chatId] = kept;
     set({ messages: kept, loading: true, error: null });
     streamReply(set, get, chatId, newContent);
   }
@@ -286,9 +402,6 @@ function streamReply(set: SetFn, get: GetFn, chatId: string, prompt: string): vo
       content,
       timestamp: Date.now()
     };
-    const existing = messageCache[chatId] ?? [];
-    const without = existing.filter((m) => m.id !== assistantId);
-    messageCache[chatId] = [...without, msg];
     set({
       messages: [...get().messages.filter((m) => m.id !== assistantId), msg],
       streamingMessageId: assistantId,
