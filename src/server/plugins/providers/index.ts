@@ -7,6 +7,10 @@ import { registerStripe } from "./stripe";
 import { registerWhatsApp } from "./whatsapp";
 import { registerRazorpay } from "./razorpay";
 import { registerWordPress } from "./wordpress";
+import { registerGoogleDrive } from "./google-drive";
+import { registerGoogleSheets } from "./google-sheets";
+import { registerGmail } from "./gmail";
+import { registerOutlook } from "./outlook";
 
 let registered = false;
 
@@ -16,5 +20,9 @@ export function registerAllProviders(): void {
   registerStripe();
   registerRazorpay();
   registerWordPress();
+  registerGoogleDrive();
+  registerGoogleSheets();
+  registerGmail();
+  registerOutlook();
   registered = true;
 }

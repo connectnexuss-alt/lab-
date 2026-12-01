@@ -5,6 +5,7 @@ import WorkspaceScreen from "./WorkspaceScreen";
 import ProjectsScreen from "./ProjectsScreen";
 import MonitorScreen from "./MonitorScreen";
 import DiagnosticsScreen from "./DiagnosticsScreen";
+import PluginsScreen from "./PluginsScreen";
 
 interface OpenCodeScreenProps {
   view: Exclude<MainView, "chat">;
@@ -27,6 +28,8 @@ export default function OpenCodeScreen({ view, sidebarOpen, onToggleSidebar }: O
       return <MonitorScreen {...props} />;
     case "diagnostics":
       return <DiagnosticsScreen {...props} />;
+    case "plugins":
+      return <PluginsScreen {...props} />;
     default:
       return <WorkspaceScreen {...props} />;
   }

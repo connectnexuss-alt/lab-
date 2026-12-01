@@ -69,6 +69,20 @@ export interface PluginWebhookEventRow {
   received_at: number;
 }
 
+export interface OAuthStateRow {
+  state_hash: string;
+  plugin_id: string;
+  provider: string;
+  code_challenge: string | null;
+  code_challenge_method: string | null;
+  code_verifier: string | null;
+  redirect_uri: string;
+  scopes_json: string;
+  created_at: number;
+  expires_at: number;
+  used_at: number | null;
+}
+
 function dbPath(): string {
   const dir = process.env.LAB_DATA_DIR || path.join(process.cwd(), ".lab");
   fs.mkdirSync(dir, { recursive: true });
@@ -148,7 +162,21 @@ class Store {
         payload_json TEXT NOT NULL,
         received_at INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS lab_plugin_oauth_states (
+        state_hash TEXT PRIMARY KEY,
+        plugin_id TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        code_challenge TEXT,
+        code_challenge_method TEXT,
+        code_verifier TEXT,
+        redirect_uri TEXT NOT NULL,
+        scopes_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        used_at INTEGER
+      );
       CREATE INDEX IF NOT EXISTS idx_plugin_approvals_status ON lab_plugin_approvals(status, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_plugin_oauth_states_expiry ON lab_plugin_oauth_states(expires_at);
       CREATE UNIQUE INDEX IF NOT EXISTS idx_plugin_webhook_ext
         ON lab_plugin_webhook_events(plugin_id, kind, external_id);
     `);
@@ -370,6 +398,51 @@ class Store {
     return this.db
       .prepare(`SELECT * FROM lab_plugin_webhook_events WHERE plugin_id=? ORDER BY received_at ASC`)
       .all(pluginId) as unknown as PluginWebhookEventRow[];
+  }
+
+  // --- OAuth states ---------------------------------------------------------
+  insertOAuthState(row: OAuthStateRow) {
+    this.db
+      .prepare(
+        `INSERT INTO lab_plugin_oauth_states
+         (state_hash,plugin_id,provider,code_challenge,code_challenge_method,code_verifier,redirect_uri,scopes_json,created_at,expires_at,used_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?)`
+      )
+      .run(
+        row.state_hash,
+        row.plugin_id,
+        row.provider,
+        row.code_challenge,
+        row.code_challenge_method,
+        row.code_verifier,
+        row.redirect_uri,
+        row.scopes_json,
+        row.created_at,
+        row.expires_at,
+        row.used_at
+      );
+  }
+
+  /**
+   * Atomically claim an unexpired, unused state. Returns undefined when the
+   * state is unknown, expired, or already consumed.
+   */
+  consumeOAuthState(stateHash: string, now: number): OAuthStateRow | undefined {
+    const claim = this.db
+      .prepare(
+        `UPDATE lab_plugin_oauth_states SET used_at=?
+         WHERE state_hash=? AND used_at IS NULL AND expires_at>?`
+      )
+      .run(now, stateHash, now);
+    if (Number(claim.changes) !== 1) return undefined;
+
+    return this.db
+      .prepare(`SELECT * FROM lab_plugin_oauth_states WHERE state_hash=?`)
+      .get(stateHash) as OAuthStateRow | undefined;
+  }
+
+  deleteExpiredOAuthStates(now: number) {
+    this.db.prepare(`DELETE FROM lab_plugin_oauth_states WHERE expires_at<=?`).run(now);
   }
 
   stats() {

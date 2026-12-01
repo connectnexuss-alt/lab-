@@ -232,3 +232,14 @@ export function PulseIcon({ className }: IconProps) {
     </Icon>
   );
 }
+
+export function PlugIcon({ className }: IconProps) {
+  return (
+    <Icon className={className}>
+      <path d="M9 3v5" />
+      <path d="M15 3v5" />
+      <path d="M6 8h12v3a6 6 0 0 1-12 0V8Z" />
+      <path d="M12 17v4" />
+    </Icon>
+  );
+}

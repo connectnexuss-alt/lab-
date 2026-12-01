@@ -25,6 +25,23 @@ import {
   toPublicTool,
 } from "@/server/plugins/registry";
 import { deleteToken, saveToken } from "@/server/plugins/token-store";
+import {
+  assertCallbackMatchesConfig,
+  getOAuthClientConfig,
+  getOAuthPluginConfig,
+  isOAuthPluginId,
+  OAUTH_STATE_TTL_MS,
+  validateRequestedScopes,
+} from "@/server/plugins/oauth/config";
+import { buildAuthorizationUrl, exchangeAuthorizationCode } from "@/server/plugins/oauth/providers";
+import {
+  clearStateCookie,
+  consumeOAuthState,
+  issueOAuthState,
+  readStateCookie,
+  serializeStateCookie,
+} from "@/server/plugins/oauth/state-store";
+import { disconnectOAuthToken, storeOAuthToken } from "@/server/plugins/oauth/tokens";
 
 registerAllProviders();
 
@@ -39,6 +56,47 @@ function requirePlugin(id: string) {
     });
   }
   return plugin;
+}
+
+function isSecureRequest(req: Request): boolean {
+  if (process.env.NODE_ENV === "production") return true;
+  const forwarded = req.headers.get("x-forwarded-proto");
+  if (forwarded) return forwarded.split(",")[0]?.trim() === "https";
+  return new URL(req.url).protocol === "https:";
+}
+
+function redirectWithOAuthResult(secure: boolean, reason: string, pluginId?: string): Response {
+  const query = pluginId
+    ? `oauth=connected&plugin=${encodeURIComponent(pluginId)}`
+    : `oauth=error&reason=${encodeURIComponent(reason)}`;
+  return new Response(null, {
+    status: 302,
+    headers: {
+      Location: `/?${query}`,
+      "Cache-Control": "no-store",
+      "Set-Cookie": clearStateCookie(secure),
+    },
+  });
+}
+
+function safeOAuthFailureReason(error: unknown): string {
+  if (!(error instanceof LabError)) return "provider_error";
+  switch (error.status) {
+    case 400:
+      return "invalid_state";
+    case 401:
+      return "access_denied";
+    case 403:
+      return "insufficient_scopes";
+    case 404:
+      return "unknown_plugin";
+    case 503:
+      return "invalid_config";
+    case 502:
+      return "token_exchange_failed";
+    default:
+      return "provider_error";
+  }
 }
 
 export const pluginsGET = handler("plugins.list", async () => {
@@ -61,8 +119,8 @@ export const connectPOST = handler("plugins.connect", async (req, ctx) => {
     throw new LabError({
       code: "INVALID_REQUEST",
       status: 400,
-      message: `Plugin ${id} uses OAuth, which is not wired yet.`,
-      recovery: "OAuth connect arrives with the Calendly and Google Calendar plugins.",
+      message: `Plugin ${id} uses OAuth. Token-based connect is not available for this plugin.`,
+      recovery: `Start the OAuth flow with GET /api/plugins/${id}/oauth/start.`,
     });
   }
   const body = await readJson<Record<string, unknown>>(req);
@@ -97,9 +155,24 @@ export const connectPOST = handler("plugins.connect", async (req, ctx) => {
 
 export const disconnectPOST = handler("plugins.disconnect", async (_req, ctx) => {
   const { id } = await ctx.params;
-  requirePlugin(id);
+  const registered = getPlugin(id);
+  if (!registered && !isOAuthPluginId(id)) {
+    throw new LabError({
+      code: "INVALID_REQUEST",
+      status: 404,
+      message: `Unknown plugin: ${id}`,
+      recovery: "List plugins first with GET /api/plugins.",
+    });
+  }
+
   const now = Date.now();
-  deleteToken(id);
+  if (isOAuthPluginId(id)) {
+    const revoke = await disconnectOAuthToken(id);
+    audit().info(`plugin.${id}`, "oauth disconnected, token deleted", { revoke });
+  } else {
+    deleteToken(id);
+    audit().info(`plugin.${id}`, "plugin disconnected, token deleted");
+  }
   store().upsertPluginConnection({
     plugin_id: id,
     status: "disconnected",
@@ -107,8 +180,110 @@ export const disconnectPOST = handler("plugins.disconnect", async (_req, ctx) =>
     connected_at: null,
     updated_at: now,
   });
-  audit().info(`plugin.${id}`, "plugin disconnected, token deleted");
   return json({ plugin: id, status: "disconnected" });
+});
+
+export const oauthStartGET = handler("plugins.oauth.start", async (req, ctx) => {
+  const { id } = await ctx.params;
+  const config = getOAuthPluginConfig(id);
+  const url = new URL(req.url);
+  const rawScopes = url.searchParams.get("scopes") ?? url.searchParams.get("scope") ?? "";
+  const requested = rawScopes ? rawScopes.split(/[\s,]+/) : [];
+  const scopes = validateRequestedScopes(config.pluginId, requested);
+  const clientConfig = getOAuthClientConfig(config.provider);
+  const issued = issueOAuthState({
+    pluginId: config.pluginId,
+    provider: config.provider,
+    redirectUri: clientConfig.redirectUri,
+    scopes,
+    usePkce: config.provider === "microsoft",
+  });
+  const authorizationUrl = buildAuthorizationUrl(config.provider, {
+    state: issued.state,
+    scopes,
+    codeChallenge: issued.codeChallenge,
+  });
+
+  audit().info(`plugin.${id}`, "oauth flow started", {
+    provider: config.provider,
+    scopes,
+  });
+  return new Response(null, {
+    status: 302,
+    headers: {
+      Location: authorizationUrl,
+      "Cache-Control": "no-store",
+      "Set-Cookie": serializeStateCookie(issued.state, OAUTH_STATE_TTL_MS / 1000, isSecureRequest(req)),
+    },
+  });
+});
+
+export const oauthCallbackGET = handler("plugins.oauth.callback", async (req) => {
+  const secure = isSecureRequest(req);
+  const url = new URL(req.url);
+  const providerError = url.searchParams.get("error");
+  const state = url.searchParams.get("state");
+  const cookieState = readStateCookie(req);
+
+  try {
+    if (providerError || !state || !cookieState || state !== cookieState) {
+      throw new LabError({
+        code: "INVALID_REQUEST",
+        status: providerError ? 401 : 400,
+        message: "OAuth callback was rejected.",
+        recovery: "Start the connection again from the plugin connection page.",
+      });
+    }
+
+    // One-time claim happens before any code exchange, so a replayed callback
+    // cannot trigger a second token exchange.
+    const consumed = consumeOAuthState(state);
+    assertCallbackMatchesConfig(consumed.provider, req.url);
+    if (consumed.redirectUri !== getOAuthClientConfig(consumed.provider).redirectUri) {
+      throw new LabError({
+        code: "INVALID_REQUEST",
+        status: 400,
+        message: "OAuth redirect configuration changed during the connection flow.",
+        recovery: "Start the connection again.",
+      });
+    }
+
+    const code = url.searchParams.get("code");
+    if (!code || code.length > 4096 || /[\u0000-\u001f\u007f]/.test(code)) {
+      throw new LabError({
+        code: "INVALID_REQUEST",
+        status: 400,
+        message: "OAuth callback did not include a valid authorization code.",
+        recovery: "Start the connection again.",
+      });
+    }
+
+    const tokens = await exchangeAuthorizationCode(consumed.provider, {
+      code,
+      redirectUri: consumed.redirectUri,
+      codeVerifier: consumed.codeVerifier,
+    });
+    storeOAuthToken(consumed.pluginId, consumed.provider, tokens, consumed.scopes);
+
+    const now = Date.now();
+    store().upsertPluginConnection({
+      plugin_id: consumed.pluginId,
+      status: "connected",
+      account_ref: null,
+      connected_at: now,
+      updated_at: now,
+    });
+    audit().info(`plugin.${consumed.pluginId}`, "oauth connected", {
+      provider: consumed.provider,
+      scopes: consumed.scopes,
+    });
+    return redirectWithOAuthResult(secure, "", consumed.pluginId);
+  } catch (error) {
+    audit().warn("plugins.oauth.callback", "oauth callback rejected", {
+      reason: safeOAuthFailureReason(error),
+    });
+    return redirectWithOAuthResult(secure, safeOAuthFailureReason(error));
+  }
 });
 
 export const toolsGET = handler("plugins.tools", async () => {

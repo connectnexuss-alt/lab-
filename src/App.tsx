@@ -29,6 +29,14 @@ function MainApp() {
     setSidebarOpen(window.innerWidth >= 1024);
   }, []);
 
+  // OAuth callbacks return to `/` with a result query. Open the Plugins view
+  // so the success or error notice is visible where the action started.
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("oauth")) {
+      useViewStore.getState().setView("plugins");
+    }
+  }, []);
+
   useEffect(() => {
     void hydrate().then(() => setReady(true));
     void useLocalModelStore.getState().hydrate();
