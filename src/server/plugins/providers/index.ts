@@ -1,6 +1,5 @@
 /**
  * Provider registration. Called once when the plugin routes load.
- * Calendly and Google Calendar register here when they are built.
  */
 
 import { registerStripe } from "./stripe";
@@ -11,6 +10,8 @@ import { registerGoogleDrive } from "./google-drive";
 import { registerGoogleSheets } from "./google-sheets";
 import { registerGmail } from "./gmail";
 import { registerOutlook } from "./outlook";
+import { registerCalendly } from "./calendly";
+import { registerGoogleCalendar } from "./google-calendar";
 
 let registered = false;
 
@@ -24,5 +25,7 @@ export function registerAllProviders(): void {
   registerGoogleSheets();
   registerGmail();
   registerOutlook();
+  registerCalendly();
+  registerGoogleCalendar();
   registered = true;
 }

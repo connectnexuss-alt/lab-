@@ -9,7 +9,7 @@ import { LabError } from "@/server/errors";
 
 export type OAuthProvider = "google" | "microsoft";
 
-export type OAuthPluginId = "google_drive" | "google_sheets" | "gmail" | "outlook";
+export type OAuthPluginId = "google_drive" | "google_sheets" | "gmail" | "outlook" | "google_calendar";
 
 export interface OAuthPluginConfig {
   pluginId: OAuthPluginId;
@@ -20,13 +20,15 @@ export interface OAuthPluginConfig {
   allowedScopes: string[];
 }
 
-// Only read-only scopes are exposed. Write/send scopes will be added with the
-// tools that actually need them.
+// Drive, Sheets and Gmail scopes are read-only. The Calendar events scope
+// allows creating and editing events for the Google Calendar plugin tools.
 const GOOGLE_SCOPES = {
   driveMetadataReadonly: "https://www.googleapis.com/auth/drive.metadata.readonly",
   driveReadonly: "https://www.googleapis.com/auth/drive.readonly",
   spreadsheetsReadonly: "https://www.googleapis.com/auth/spreadsheets.readonly",
   gmailReadonly: "https://www.googleapis.com/auth/gmail.readonly",
+  calendarEvents: "https://www.googleapis.com/auth/calendar.events",
+  calendarFreebusy: "https://www.googleapis.com/auth/calendar.freebusy",
 } as const;
 
 export const GOOGLE_DRIVE_SCOPES = {
@@ -40,6 +42,11 @@ export const GOOGLE_SHEETS_SCOPES = {
 
 export const GMAIL_SCOPES = {
   readonly: GOOGLE_SCOPES.gmailReadonly,
+} as const;
+
+export const GOOGLE_CALENDAR_SCOPES = {
+  events: GOOGLE_SCOPES.calendarEvents,
+  freebusy: GOOGLE_SCOPES.calendarFreebusy,
 } as const;
 
 export const MICROSOFT_SCOPES = {
@@ -76,6 +83,12 @@ export const OAUTH_PLUGINS: Record<OAuthPluginId, OAuthPluginConfig> = {
     provider: "microsoft",
     defaultScopes: [OUTLOOK_SCOPES.offlineAccess, OUTLOOK_SCOPES.mailRead],
     allowedScopes: [OUTLOOK_SCOPES.offlineAccess, OUTLOOK_SCOPES.mailRead],
+  },
+  google_calendar: {
+    pluginId: "google_calendar",
+    provider: "google",
+    defaultScopes: [GOOGLE_CALENDAR_SCOPES.events, GOOGLE_CALENDAR_SCOPES.freebusy],
+    allowedScopes: [GOOGLE_CALENDAR_SCOPES.events, GOOGLE_CALENDAR_SCOPES.freebusy],
   },
 };
 
